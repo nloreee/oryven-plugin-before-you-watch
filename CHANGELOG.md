@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- Use a versioned handler path (`server/insights-v114.js`) so live plugin updates under Bun immediately load the new handler module without requiring a server restart.
+
 ## 1.1.3
 
 - Set `Cache-Control: no-store` on `GET /insights` so browser HTTP caching never serves stale responses after an admin saves `ddtdApiKey` or a user changes personal preferences (upstream TMDB & DoesTheDogDie responses remain cached server-side in global KV for 7 days).

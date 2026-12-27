@@ -2,7 +2,7 @@
   "id": "oryven-plugin-before-you-watch",
   "name": "Before You Watch",
   "description": "Shows a concise 'Before You Watch' card on Movie and TV Show pages: post-credits scenes, series cancellation/completion status, estimated total watch time, regional age rating, and optional admin-managed content warnings.",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "repositoryUrl": "https://github.com/nloreee/oryven-plugin-before-you-watch",
   "author": {
     "name": "nloreee",
@@ -59,7 +59,7 @@
       "method": "GET",
       "path": "/insights",
       "auth": "user",
-      "handler": "server/insights.js",
+      "handler": "server/insights-v114.js",
       "description": "Fetch cached 'Before You Watch' insights for a movie or TV show using Oryven's mediated TMDB API, shared global cache, and per-user warning preferences.",
       "rateLimitPerMinute": 120
     },

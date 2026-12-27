@@ -624,7 +624,7 @@ export async function handler(req, ctx) {
   return {
     status: 200,
     headers: {
-      "Cache-Control": "private, max-age=300",
+      "Cache-Control": "no-store",
     },
     body: {
       cardTitle: brief.cardTitle,

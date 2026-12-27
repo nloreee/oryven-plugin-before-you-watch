@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- Set `Cache-Control: no-store` on `GET /insights` so browser HTTP caching never serves stale responses after an admin saves `ddtdApiKey` or a user changes personal preferences (upstream TMDB & DoesTheDogDie responses remain cached server-side in global KV for 7 days).
+
 ## 1.1.2
 
 - Fallback from IMDb lookup to original title (`original_title` / `original_name`) and localized title when DoesTheDogDie has no IMDb match.

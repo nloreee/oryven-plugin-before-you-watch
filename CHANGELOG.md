@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.2
+
+- Fallback from IMDb lookup to original title (`original_title` / `original_name`) and localized title when DoesTheDogDie has no IMDb match.
+- Add `User-Agent` header and surface explicit diagnostic messages on 401/403/429/network errors instead of failing silently.
+- Bump global DoesTheDogDie cache key (`byw:ddtd:v2:*`) to clear any stale empty cache entries.
+- Add an admin-only **Test DoesTheDogDie Key** button (`POST /test-ddtd`) in the plugin settings page.
+
 ## 1.1.1
 
 - Fix reading the admin-configured DoesTheDogDie secret API key via Oryven's `ctx.getSecret("ddtdApiKey")` API (since Oryven strips `type: "secret"` fields from `ctx.config` by design).

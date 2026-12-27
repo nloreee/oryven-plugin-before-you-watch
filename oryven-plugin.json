@@ -2,7 +2,7 @@
   "id": "oryven-plugin-before-you-watch",
   "name": "Before You Watch",
   "description": "Shows a concise 'Before You Watch' card on Movie and TV Show pages: post-credits scenes, series cancellation/completion status, estimated total watch time, regional age rating, and optional admin-managed content warnings.",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "repositoryUrl": "https://github.com/nloreee/oryven-plugin-before-you-watch",
   "author": {
     "name": "nloreee",
@@ -80,6 +80,15 @@
       "handler": "server/preferences.js",
       "description": "Save the authenticated user's personal Before You Watch preferences in user-scoped KV storage.",
       "rateLimitPerMinute": 30
+    },
+    {
+      "id": "before.ddtd.test",
+      "method": "POST",
+      "path": "/test-ddtd",
+      "auth": "admin",
+      "handler": "server/test-ddtd.js",
+      "description": "Test the admin-configured DoesTheDogDie API key live.",
+      "rateLimitPerMinute": 10
     }
   ],
   "allowedDomains": [
@@ -351,6 +360,17 @@
                       "action": {
                         "type": "saveConfig",
                         "successMessage": "Before You Watch settings saved."
+                      }
+                    },
+                    {
+                      "type": "button",
+                      "label": "Test DoesTheDogDie Key",
+                      "variant": "secondary",
+                      "action": {
+                        "type": "route",
+                        "method": "POST",
+                        "path": "/test-ddtd",
+                        "refreshData": false
                       }
                     }
                   ]

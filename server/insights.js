@@ -244,40 +244,93 @@ async function resolveDdtdApiKey(ctx) {
   return fallback;
 }
 
-async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, title) {
+async function searchDdtdItem(httpFetch, headers, imdbId, candidateTitles) {
+  // 1. Prefer exact IMDb lookup first
+  if (imdbId) {
+    const res = await httpFetch(
+      `https://www.doesthedogdie.com/dddsearch?imdb=${encodeURIComponent(imdbId)}`,
+      { method: "GET", headers },
+    );
+    if (!res.ok) {
+      return { ok: false, status: res.status, item: null };
+    }
+    const json = await res.json();
+    const first = Array.isArray(json?.items) ? json.items[0] : null;
+    if (first?.id) {
+      return { ok: true, status: 200, item: first };
+    }
+  }
+
+  // 2. Fallback to title search (preferring original English title, then localized title)
+  const uniqueTitles = Array.from(
+    new Set(candidateTitles.map((t) => String(t || "").trim()).filter((t) => t.length > 0)),
+  );
+  for (const q of uniqueTitles) {
+    const res = await httpFetch(
+      `https://www.doesthedogdie.com/dddsearch?q=${encodeURIComponent(q)}`,
+      { method: "GET", headers },
+    );
+    if (!res.ok) {
+      return { ok: false, status: res.status, item: null };
+    }
+    const json = await res.json();
+    const items = Array.isArray(json?.items) ? json.items : [];
+    if (items.length > 0) {
+      const exactImdb = imdbId
+        ? items.find((item) => String(item?.imdbId || "").toLowerCase() === imdbId.toLowerCase())
+        : null;
+      return { ok: true, status: 200, item: exactImdb ?? items[0] };
+    }
+  }
+
+  return { ok: true, status: 200, item: null };
+}
+
+async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, candidateTitles) {
   const cleanKey = String(apiKey || "").trim();
   if (!cleanKey) {
-    return { ok: false, topics: [] };
+    return { ok: false, errorReason: "missing_key", topics: [] };
   }
 
   const headers = {
     Accept: "application/json",
     "X-API-KEY": cleanKey,
+    "User-Agent": "Oryven-BeforeYouWatch/1.1",
   };
 
   try {
-    const queryParam = imdbId
-      ? `imdb=${encodeURIComponent(imdbId)}`
-      : title
-        ? `q=${encodeURIComponent(title)}`
-        : null;
-    if (!queryParam) return { ok: true, topics: [] };
-
-    const searchRes = await httpFetch(`https://www.doesthedogdie.com/dddsearch?${queryParam}`, {
-      method: "GET",
-      headers,
-    });
-    if (!searchRes.ok) return { ok: false, topics: [] };
-    const searchJson = await searchRes.json();
-    const firstMatch = Array.isArray(searchJson?.items) ? searchJson.items[0] : null;
-    const ddtdId = firstMatch?.id;
-    if (!ddtdId) return { ok: true, topics: [] };
+    const search = await searchDdtdItem(httpFetch, headers, imdbId, candidateTitles);
+    if (!search.ok) {
+      return {
+        ok: false,
+        errorReason:
+          search.status === 401 || search.status === 403
+            ? "invalid_key"
+            : search.status === 429
+              ? "rate_limited"
+              : `http_${search.status}`,
+        topics: [],
+      };
+    }
+    const ddtdId = search.item?.id;
+    if (!ddtdId) return { ok: true, errorReason: null, topics: [] };
 
     const detailRes = await httpFetch(
       `https://www.doesthedogdie.com/media/${encodeURIComponent(String(ddtdId))}`,
       { method: "GET", headers },
     );
-    if (!detailRes.ok) return { ok: false, topics: [] };
+    if (!detailRes.ok) {
+      return {
+        ok: false,
+        errorReason:
+          detailRes.status === 401 || detailRes.status === 403
+            ? "invalid_key"
+            : detailRes.status === 429
+              ? "rate_limited"
+              : `http_${detailRes.status}`,
+        topics: [],
+      };
+    }
     const detailJson = await detailRes.json();
     const topicStats = Array.isArray(detailJson?.topicItemStats)
       ? detailJson.topicItemStats
@@ -293,9 +346,14 @@ async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, title) {
         ).trim(),
       }))
       .filter((entry) => entry.topicName.length > 0 && entry.yesSum > 0);
-    return { ok: true, topics };
-  } catch {
-    return { ok: false, topics: [] };
+    return { ok: true, errorReason: null, topics };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    return {
+      ok: false,
+      errorReason: msg.toLowerCase().includes("permission") ? "missing_permission" : "network_error",
+      topics: [],
+    };
   }
 }
 
@@ -504,20 +562,24 @@ export async function handler(req, ctx) {
       ? "Avvisi contenuto opzionali non attivi (l'admin può configurare una chiave DoesTheDogDie nelle impostazioni plugin)."
       : "Optional content warnings not enabled (an instance admin can configure a DoesTheDogDie API key in plugin settings).";
   } else {
-    const ddtdCacheKey = `byw:ddtd:v1:${mediaType}:${tmdbId}`;
+    const ddtdCacheKey = `byw:ddtd:v2:${mediaType}:${tmdbId}`;
     let rawTopics = await readGlobalCache(ctx, ddtdCacheKey);
+    let ddtdErrorReason = null;
     if (!Array.isArray(rawTopics)) {
       const httpFetch =
         typeof ctx.fetch === "function"
           ? ctx.fetch.bind(ctx)
           : ctx.http?.fetch ?? globalThis.fetch.bind(globalThis);
-      const fetched = await fetchRawDdtdTopics(
-        httpFetch,
-        ddtdApiKey,
-        brief.imdbId,
-        title || tmdbData?.title || tmdbData?.name || "",
-      );
+      const candidateTitles = [
+        tmdbData?.original_title,
+        tmdbData?.original_name,
+        tmdbData?.title,
+        tmdbData?.name,
+        title,
+      ];
+      const fetched = await fetchRawDdtdTopics(httpFetch, ddtdApiKey, brief.imdbId, candidateTitles);
       rawTopics = fetched.topics;
+      ddtdErrorReason = fetched.errorReason;
       if (fetched.ok) {
         await writeGlobalCache(ctx, ddtdCacheKey, rawTopics);
       }
@@ -530,16 +592,33 @@ export async function handler(req, ctx) {
       it,
     });
 
-    warningsEmptyText =
-      warnings.length > 0
-        ? ""
-        : category !== "all"
-          ? it
-            ? "Nessun avviso rilevante nella categoria selezionata nelle tue preferenze."
-            : "No major warnings found for your selected preference category."
-          : it
-            ? "Nessun avviso contenuto rilevante segnalato su DoesTheDogDie."
-            : "No major content warnings reported on DoesTheDogDie.";
+    if (warnings.length > 0) {
+      warningsEmptyText = "";
+    } else if (ddtdErrorReason === "invalid_key") {
+      warningsEmptyText = it
+        ? "Chiave API DoesTheDogDie rifiutata (401/403). Verifica la chiave in Admin → Plugin → Before You Watch."
+        : "DoesTheDogDie API key was rejected (401/403). Check the key in Admin → Plugins → Before You Watch.";
+    } else if (ddtdErrorReason === "rate_limited") {
+      warningsEmptyText = it
+        ? "Limite richieste DoesTheDogDie raggiunto temporaneamente (429)."
+        : "DoesTheDogDie rate limit reached temporarily (429).";
+    } else if (ddtdErrorReason === "missing_permission") {
+      warningsEmptyText = it
+        ? "Permesso 'network.fetch' non approvato per questo plugin (controlla Admin → Plugin)."
+        : "Plugin permission 'network.fetch' is not approved (check Admin → Plugins).";
+    } else if (ddtdErrorReason) {
+      warningsEmptyText = it
+        ? `Impossibile contattare DoesTheDogDie al momento (${ddtdErrorReason}).`
+        : `Could not reach DoesTheDogDie right now (${ddtdErrorReason}).`;
+    } else if (category !== "all") {
+      warningsEmptyText = it
+        ? "Nessun avviso rilevante nella categoria selezionata nelle tue preferenze."
+        : "No major warnings found for your selected preference category.";
+    } else {
+      warningsEmptyText = it
+        ? "Nessun avviso contenuto rilevante segnalato su DoesTheDogDie."
+        : "No major content warnings reported on DoesTheDogDie.";
+    }
   }
 
   return {

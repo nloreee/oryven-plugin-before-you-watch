@@ -2,7 +2,7 @@
   "id": "oryven-plugin-before-you-watch",
   "name": "Before You Watch",
   "description": "Shows a concise 'Before You Watch' card on Movie and TV Show pages: post-credits scenes, series cancellation/completion status, estimated total watch time, regional age rating, and optional admin-managed content warnings.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "repositoryUrl": "https://github.com/nloreee/oryven-plugin-before-you-watch",
   "author": {
     "name": "nloreee",
@@ -92,7 +92,7 @@
           "children": [
             {
               "type": "alert",
-              "variant": "warning",
+              "variant": "info",
               "title": "{{data.headlineTitle}}",
               "message": "{{data.headlineMessage}}"
             },
@@ -123,7 +123,12 @@
               "titleKey": "title",
               "subtitleKey": "subtitle",
               "badgeKey": "badge",
-              "emptyText": "{{data.warningsEmptyText}}"
+              "emptyText": ""
+            },
+            {
+              "type": "text",
+              "content": "{{data.warningsEmptyText}}",
+              "muted": true
             }
           ]
         }

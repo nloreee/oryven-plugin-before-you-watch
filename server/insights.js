@@ -474,13 +474,16 @@ export async function handler(req, ctx) {
     fact4Label: brief.fact4Label,
     fact4Value: brief.fact4Value,
     warnings: ddtd.items,
-    warningsEmptyText: ddtd.enabled
-      ? it
-        ? "Nessun avviso contenuto rilevante segnalato su DoesTheDogDie."
-        : "No major content warnings reported on DoesTheDogDie."
-      : it
-        ? "Avvisi contenuto opzionali non attivi (l'admin può configurare una chiave DoesTheDogDie nelle impostazioni plugin)."
-        : "Optional content warnings not enabled (an instance admin can configure a DoesTheDogDie API key in plugin settings).",
+    warningsEmptyText:
+      ddtd.items.length > 0
+        ? ""
+        : ddtd.enabled
+          ? it
+            ? "Nessun avviso contenuto rilevante segnalato su DoesTheDogDie."
+            : "No major content warnings reported on DoesTheDogDie."
+          : it
+            ? "Avvisi contenuto opzionali non attivi (l'admin può configurare una chiave DoesTheDogDie nelle impostazioni plugin)."
+            : "Optional content warnings not enabled (an instance admin can configure a DoesTheDogDie API key in plugin settings).",
   };
 
   await writeCache(ctx, cacheKey, payload);

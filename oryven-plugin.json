@@ -1,0 +1,218 @@
+{
+  "id": "oryven-plugin-before-you-watch",
+  "name": "Before You Watch",
+  "description": "Shows a concise 'Before You Watch' card on Movie and TV Show pages: post-credits scenes, series cancellation/completion status, estimated total watch time, regional age rating, and optional admin-managed content warnings.",
+  "version": "1.0.0",
+  "repositoryUrl": "https://github.com/nloreee/oryven-plugin-before-you-watch",
+  "author": {
+    "name": "nloreee",
+    "url": "https://github.com/nloreee/oryven-plugin-before-you-watch"
+  },
+  "oryvenVersion": {
+    "min": "0.1.0"
+  },
+  "sdkVersion": "0.2.0",
+  "permissions": [
+    "api.routes",
+    "tmdb.read",
+    "storage.read",
+    "storage.write",
+    "network.fetch",
+    "ui.register"
+  ],
+  "configSchema": [
+    {
+      "key": "defaultRegion",
+      "label": "Default Certification Region",
+      "description": "ISO 3166-1 country code used for age rating / certification lookup (e.g. IT, US, GB, DE, FR).",
+      "type": "select",
+      "options": ["IT", "US", "GB", "DE", "FR", "ES", "CA", "JP"],
+      "required": false
+    },
+    {
+      "key": "ddtdApiKey",
+      "label": "DoesTheDogDie API Key (Optional, Admin-Only)",
+      "description": "Optional instance-wide API key from doesthedogdie.com to display spoiler-free content warnings. Stored server-side by the instance admin and never exposed to users.",
+      "type": "secret",
+      "required": false
+    },
+    {
+      "key": "ddtdMinYesVotes",
+      "label": "Minimum Warning Votes",
+      "description": "Minimum number of 'Yes' community votes required on DoesTheDogDie before showing a content warning (default: 3).",
+      "type": "number",
+      "required": false
+    },
+    {
+      "key": "ddtdMaxWarnings",
+      "label": "Maximum Warnings Displayed",
+      "description": "Maximum number of top content warnings shown on a media page (default: 6, max: 12).",
+      "type": "number",
+      "required": false
+    }
+  ],
+  "events": [],
+  "jobs": [],
+  "routes": [
+    {
+      "id": "before.insights",
+      "method": "GET",
+      "path": "/insights",
+      "auth": "user",
+      "handler": "server/insights.js",
+      "description": "Fetch cached 'Before You Watch' insights for a movie or TV show using Oryven's mediated TMDB API and optional admin-configured content warnings.",
+      "rateLimitPerMinute": 120
+    }
+  ],
+  "allowedDomains": [
+    "www.doesthedogdie.com",
+    "doesthedogdie.com"
+  ],
+  "locales": {
+    "it": {
+      "name": "Prima di iniziare",
+      "description": "Mostra una scheda compatta 'Prima di iniziare' su film e serie TV: scene post-credits, stato di conclusione o cancellazione della serie, tempo totale di visione, classificazione età e avvisi contenuto opzionali gestiti dall'admin."
+    }
+  },
+  "uiExtensions": [
+    {
+      "id": "before-you-watch-section",
+      "point": "media.detail.section",
+      "title": "Before You Watch",
+      "description": "Quick practical checks before starting a movie or TV show.",
+      "declarativeUi": {
+        "schemaVersion": 1,
+        "dataSource": {
+          "path": "/insights"
+        },
+        "root": {
+          "type": "card",
+          "title": "{{data.cardTitle}}",
+          "description": "{{data.cardSubtitle}}",
+          "children": [
+            {
+              "type": "alert",
+              "variant": "warning",
+              "title": "{{data.headlineTitle}}",
+              "message": "{{data.headlineMessage}}"
+            },
+            {
+              "type": "keyValue",
+              "items": [
+                {
+                  "label": "{{data.fact1Label}}",
+                  "value": "{{data.fact1Value}}"
+                },
+                {
+                  "label": "{{data.fact2Label}}",
+                  "value": "{{data.fact2Value}}"
+                },
+                {
+                  "label": "{{data.fact3Label}}",
+                  "value": "{{data.fact3Value}}"
+                },
+                {
+                  "label": "{{data.fact4Label}}",
+                  "value": "{{data.fact4Value}}"
+                }
+              ]
+            },
+            {
+              "type": "list",
+              "itemsBind": "data.warnings",
+              "titleKey": "title",
+              "subtitleKey": "subtitle",
+              "badgeKey": "badge",
+              "emptyText": "{{data.warningsEmptyText}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "before-you-watch-settings",
+      "point": "settings.page",
+      "title": "Before You Watch",
+      "description": "Instance-wide configuration managed exclusively by administrators.",
+      "route": "/plugins",
+      "adminOnly": true,
+      "declarativeUi": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "page",
+          "children": [
+            {
+              "type": "card",
+              "title": "Instance Settings (Admin Only)",
+              "description": "TMDB data uses Oryven's server-side TMDB_API_KEY automatically. Optional third-party API keys configured here are stored server-side and shared safely across instance users without ever being exposed to browsers.",
+              "children": [
+                {
+                  "type": "select",
+                  "label": "Default Certification Region",
+                  "bind": "config.defaultRegion",
+                  "description": "Country code used when looking up regional age certifications (falls back to US if unavailable).",
+                  "options": [
+                    { "label": "Italy (IT)", "value": "IT" },
+                    { "label": "United States (US)", "value": "US" },
+                    { "label": "United Kingdom (GB)", "value": "GB" },
+                    { "label": "Germany (DE)", "value": "DE" },
+                    { "label": "France (FR)", "value": "FR" },
+                    { "label": "Spain (ES)", "value": "ES" },
+                    { "label": "Canada (CA)", "value": "CA" },
+                    { "label": "Japan (JP)", "value": "JP" }
+                  ]
+                },
+                {
+                  "type": "input",
+                  "label": "DoesTheDogDie API Key (Optional)",
+                  "bind": "config.ddtdApiKey",
+                  "inputType": "password",
+                  "placeholder": "Paste instance-wide API key…",
+                  "description": "Optional. When set by an admin, adds spoiler-free community content warnings to the card."
+                },
+                {
+                  "type": "grid",
+                  "columns": 2,
+                  "children": [
+                    {
+                      "type": "input",
+                      "label": "Minimum Warning Votes",
+                      "bind": "config.ddtdMinYesVotes",
+                      "inputType": "number",
+                      "placeholder": "3"
+                    },
+                    {
+                      "type": "input",
+                      "label": "Maximum Warnings Shown",
+                      "bind": "config.ddtdMaxWarnings",
+                      "inputType": "number",
+                      "placeholder": "6"
+                    }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "direction": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "type": "button",
+                      "label": "Save Settings",
+                      "variant": "primary",
+                      "action": {
+                        "type": "saveConfig",
+                        "successMessage": "Before You Watch settings saved."
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "clientScripts": [],
+  "dependencies": []
+}

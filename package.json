@@ -1,0 +1,17 @@
+{
+  "name": "oryven-plugin-before-you-watch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Oryven plugin showing a concise 'Before You Watch' brief on Movie and TV detail pages (post-credits scenes, series completion/cancellation status, total watch time, age rating, and optional admin-managed content warnings).",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "pack:zip": "bun run scripts/pack-zip.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.4",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+
+- Fix reading the admin-configured DoesTheDogDie secret API key via Oryven's `ctx.getSecret("ddtdApiKey")` API (since Oryven strips `type: "secret"` fields from `ctx.config` by design).
+- Use Oryven's permission-gated `ctx.fetch()` for outbound DoesTheDogDie requests and avoid caching transient HTTP failures.
+
 ## 1.1.0
 
 - **Hybrid model:** Admin-managed instance API keys + shared global 7-day KV cache for TMDB and DoesTheDogDie raw topics (zero duplicate upstream requests across users), combined with **per-user preferences** stored in user-scoped KV (`GET`/`POST /preferences`).

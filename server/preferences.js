@@ -39,8 +39,22 @@ function normalizePrefs(raw) {
   return { showWarnings, category, region, maxWarnings };
 }
 
-function formatSummary(prefs, ctx, it) {
-  const instanceHasDdtd = Boolean(String(ctx.config?.ddtdApiKey ?? "").trim());
+async function hasInstanceDdtdKey(ctx) {
+  if (typeof ctx.getSecret === "function") {
+    try {
+      const secret = await ctx.getSecret("ddtdApiKey");
+      if (typeof secret === "string" && secret.trim().length > 0) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return Boolean(String(ctx.config?.ddtdApiKey ?? "").trim());
+}
+
+async function formatSummary(prefs, ctx, it) {
+  const instanceHasDdtd = await hasInstanceDdtdKey(ctx);
   const defaultRegion = String(ctx.config?.defaultRegion ?? "").trim() || (it ? "IT" : "US");
   const defaultMax = Math.min(12, Math.max(1, Number(ctx.config?.ddtdMaxWarnings ?? 6) || 6));
 
@@ -121,13 +135,13 @@ export async function handler(req, ctx) {
 
     return {
       status: 200,
-      body: formatSummary(merged, ctx, it),
+      body: await formatSummary(merged, ctx, it),
     };
   }
 
   return {
     status: 200,
-    body: formatSummary(normalizePrefs(existing), ctx, it),
+    body: await formatSummary(normalizePrefs(existing), ctx, it),
   };
 }
 

@@ -135,9 +135,11 @@ describe("oryven-plugin-before-you-watch hybrid model", () => {
     const sharedCtx = {
       config: {
         defaultRegion: "US",
-        ddtdApiKey: "secret-admin-key-123",
         ddtdMinYesVotes: 5,
         ddtdMaxWarnings: 6,
+      },
+      async getSecret(key: string) {
+        return key === "ddtdApiKey" ? "secret-admin-key-123" : null;
       },
       storage,
       tmdb: {
@@ -153,23 +155,21 @@ describe("oryven-plugin-before-you-watch hybrid model", () => {
           };
         },
       },
-      http: {
-        fetch: async (url: string) => {
-          ddtdCalls += 1;
-          if (url.includes("/dddsearch")) {
-            return new Response(JSON.stringify({ items: [{ id: 12345 }] }), { status: 200 });
-          }
-          return new Response(
-            JSON.stringify({
-              topicItemStats: [
-                { yesSum: 120, noSum: 2, topic: { doesName: "A dog dies" } },
-                { yesSum: 45, noSum: 5, topic: { doesName: "Gun violence" } },
-                { yesSum: 30, noSum: 2, topic: { doesName: "Flashing lights" } },
-              ],
-            }),
-            { status: 200 },
-          );
-        },
+      fetch: async (url: string) => {
+        ddtdCalls += 1;
+        if (url.includes("/dddsearch")) {
+          return new Response(JSON.stringify({ items: [{ id: 12345 }] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            topicItemStats: [
+              { yesSum: 120, noSum: 2, topic: { doesName: "A dog dies" } },
+              { yesSum: 45, noSum: 5, topic: { doesName: "Gun violence" } },
+              { yesSum: 30, noSum: 2, topic: { doesName: "Flashing lights" } },
+            ],
+          }),
+          { status: 200 },
+        );
       },
     };
 

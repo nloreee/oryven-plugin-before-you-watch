@@ -229,10 +229,25 @@ function buildTvBrief(tmdb, region, it) {
   };
 }
 
+async function resolveDdtdApiKey(ctx) {
+  if (typeof ctx.getSecret === "function") {
+    try {
+      const secret = await ctx.getSecret("ddtdApiKey");
+      if (typeof secret === "string" && secret.trim().length > 0) {
+        return secret.trim();
+      }
+    } catch {
+      // ignore secret read error
+    }
+  }
+  const fallback = String(ctx.config?.ddtdApiKey ?? "").trim();
+  return fallback;
+}
+
 async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, title) {
   const cleanKey = String(apiKey || "").trim();
   if (!cleanKey) {
-    return null;
+    return { ok: false, topics: [] };
   }
 
   const headers = {
@@ -246,30 +261,30 @@ async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, title) {
       : title
         ? `q=${encodeURIComponent(title)}`
         : null;
-    if (!queryParam) return [];
+    if (!queryParam) return { ok: true, topics: [] };
 
     const searchRes = await httpFetch(`https://www.doesthedogdie.com/dddsearch?${queryParam}`, {
       method: "GET",
       headers,
     });
-    if (!searchRes.ok) return [];
+    if (!searchRes.ok) return { ok: false, topics: [] };
     const searchJson = await searchRes.json();
     const firstMatch = Array.isArray(searchJson?.items) ? searchJson.items[0] : null;
     const ddtdId = firstMatch?.id;
-    if (!ddtdId) return [];
+    if (!ddtdId) return { ok: true, topics: [] };
 
     const detailRes = await httpFetch(
       `https://www.doesthedogdie.com/media/${encodeURIComponent(String(ddtdId))}`,
       { method: "GET", headers },
     );
-    if (!detailRes.ok) return [];
+    if (!detailRes.ok) return { ok: false, topics: [] };
     const detailJson = await detailRes.json();
     const topicStats = Array.isArray(detailJson?.topicItemStats)
       ? detailJson.topicItemStats
       : [];
 
     // Store compact normalized topic stats in global cache so every user filters locally
-    return topicStats
+    const topics = topicStats
       .map((entry) => ({
         yesSum: Number(entry?.yesSum ?? 0),
         noSum: Number(entry?.noSum ?? 0),
@@ -278,8 +293,9 @@ async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, title) {
         ).trim(),
       }))
       .filter((entry) => entry.topicName.length > 0 && entry.yesSum > 0);
+    return { ok: true, topics };
   } catch {
-    return [];
+    return { ok: false, topics: [] };
   }
 }
 
@@ -417,7 +433,7 @@ export async function handler(req, ctx) {
         ? "IT"
         : "US";
 
-  const ddtdApiKey = String(ctx.config?.ddtdApiKey ?? "").trim();
+  const ddtdApiKey = await resolveDdtdApiKey(ctx);
   const ddtdEnabled = ddtdApiKey.length > 0;
   const showWarnings = typeof userPrefs.showWarnings === "boolean" ? userPrefs.showWarnings : true;
   const category = typeof userPrefs.category === "string" ? userPrefs.category : "all";
@@ -491,15 +507,20 @@ export async function handler(req, ctx) {
     const ddtdCacheKey = `byw:ddtd:v1:${mediaType}:${tmdbId}`;
     let rawTopics = await readGlobalCache(ctx, ddtdCacheKey);
     if (!Array.isArray(rawTopics)) {
-      const httpFetch = ctx.http?.fetch ?? globalThis.fetch.bind(globalThis);
-      rawTopics =
-        (await fetchRawDdtdTopics(
-          httpFetch,
-          ddtdApiKey,
-          brief.imdbId,
-          title || tmdbData?.title || tmdbData?.name || "",
-        )) ?? [];
-      await writeGlobalCache(ctx, ddtdCacheKey, rawTopics);
+      const httpFetch =
+        typeof ctx.fetch === "function"
+          ? ctx.fetch.bind(ctx)
+          : ctx.http?.fetch ?? globalThis.fetch.bind(globalThis);
+      const fetched = await fetchRawDdtdTopics(
+        httpFetch,
+        ddtdApiKey,
+        brief.imdbId,
+        title || tmdbData?.title || tmdbData?.name || "",
+      );
+      rawTopics = fetched.topics;
+      if (fetched.ok) {
+        await writeGlobalCache(ctx, ddtdCacheKey, rawTopics);
+      }
     }
 
     warnings = filterWarningsForUser(rawTopics, {

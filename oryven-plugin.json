@@ -2,7 +2,7 @@
   "id": "oryven-plugin-before-you-watch",
   "name": "Before You Watch",
   "description": "Shows a concise 'Before You Watch' card on Movie and TV Show pages: post-credits scenes, series cancellation/completion status, estimated total watch time, regional age rating, and optional admin-managed content warnings.",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "repositoryUrl": "https://github.com/nloreee/oryven-plugin-before-you-watch",
   "author": {
     "name": "nloreee",
@@ -60,8 +60,26 @@
       "path": "/insights",
       "auth": "user",
       "handler": "server/insights.js",
-      "description": "Fetch cached 'Before You Watch' insights for a movie or TV show using Oryven's mediated TMDB API and optional admin-configured content warnings.",
+      "description": "Fetch cached 'Before You Watch' insights for a movie or TV show using Oryven's mediated TMDB API, shared global cache, and per-user warning preferences.",
       "rateLimitPerMinute": 120
+    },
+    {
+      "id": "before.prefs.get",
+      "method": "GET",
+      "path": "/preferences",
+      "auth": "user",
+      "handler": "server/preferences.js",
+      "description": "Read the authenticated user's personal Before You Watch preferences.",
+      "rateLimitPerMinute": 60
+    },
+    {
+      "id": "before.prefs.save",
+      "method": "POST",
+      "path": "/preferences",
+      "auth": "user",
+      "handler": "server/preferences.js",
+      "description": "Save the authenticated user's personal Before You Watch preferences in user-scoped KV storage.",
+      "rateLimitPerMinute": 30
     }
   ],
   "allowedDomains": [
@@ -129,6 +147,132 @@
               "type": "text",
               "content": "{{data.warningsEmptyText}}",
               "muted": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "before-you-watch-user-prefs",
+      "point": "settings.page",
+      "title": "Before You Watch — My Preferences",
+      "description": "Personalize content warning filters and certification region for your account.",
+      "route": "/plugins",
+      "adminOnly": false,
+      "declarativeUi": {
+        "schemaVersion": 1,
+        "dataSource": {
+          "path": "/preferences"
+        },
+        "root": {
+          "type": "page",
+          "children": [
+            {
+              "type": "card",
+              "title": "Personal Display Preferences",
+              "description": "API keys are managed centrally by the instance admin and cached globally. Here you can customize what appears on your own movie and TV pages.",
+              "children": [
+                {
+                  "type": "keyValue",
+                  "items": [
+                    {
+                      "label": "Content Warnings Service",
+                      "value": "{{data.instanceDdtdStatus}}"
+                    },
+                    {
+                      "label": "Show Warnings",
+                      "value": "{{data.currentShowWarnings}}"
+                    },
+                    {
+                      "label": "Warning Category",
+                      "value": "{{data.currentCategory}}"
+                    },
+                    {
+                      "label": "Certification Region",
+                      "value": "{{data.currentRegion}}"
+                    },
+                    {
+                      "label": "Max Warnings Shown",
+                      "value": "{{data.currentMaxWarnings}}"
+                    }
+                  ]
+                },
+                {
+                  "type": "divider"
+                },
+                {
+                  "type": "select",
+                  "label": "Show Content Warnings",
+                  "bind": "state.showWarnings",
+                  "options": [
+                    { "label": "Show warnings", "value": "true" },
+                    { "label": "Hide warnings on my account", "value": "false" }
+                  ]
+                },
+                {
+                  "type": "select",
+                  "label": "Warning Category Filter",
+                  "bind": "state.category",
+                  "description": "Filter community content warnings to a specific category or show all top warnings.",
+                  "options": [
+                    { "label": "All top warnings", "value": "all" },
+                    { "label": "Animals only", "value": "animals" },
+                    { "label": "Violence & gore", "value": "violence" },
+                    { "label": "Medical & phobias", "value": "medical_phobias" },
+                    { "label": "Flashing lights & sensory", "value": "flashing_sensory" },
+                    { "label": "Mental health & abuse", "value": "mental_health" }
+                  ]
+                },
+                {
+                  "type": "grid",
+                  "columns": 2,
+                  "children": [
+                    {
+                      "type": "select",
+                      "label": "Preferred Certification Region",
+                      "bind": "state.region",
+                      "options": [
+                        { "label": "Instance default", "value": "auto" },
+                        { "label": "Italy (IT)", "value": "IT" },
+                        { "label": "United States (US)", "value": "US" },
+                        { "label": "United Kingdom (GB)", "value": "GB" },
+                        { "label": "Germany (DE)", "value": "DE" },
+                        { "label": "France (FR)", "value": "FR" },
+                        { "label": "Spain (ES)", "value": "ES" },
+                        { "label": "Canada (CA)", "value": "CA" },
+                        { "label": "Japan (JP)", "value": "JP" }
+                      ]
+                    },
+                    {
+                      "type": "input",
+                      "label": "Max Warnings Shown (1–12)",
+                      "bind": "state.maxWarnings",
+                      "inputType": "number",
+                      "placeholder": "6"
+                    }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "direction": "row",
+                  "gap": "sm",
+                  "children": [
+                    {
+                      "type": "button",
+                      "label": "Save My Preferences",
+                      "variant": "primary",
+                      "action": {
+                        "type": "route",
+                        "method": "POST",
+                        "path": "/preferences",
+                        "bodyKeys": ["showWarnings", "category", "region", "maxWarnings"],
+                        "successMessage": "Personal preferences saved.",
+                        "refreshData": true
+                      }
+                    }
+                  ]
+                }
+              ]
             }
           ]
         }

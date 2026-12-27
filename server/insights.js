@@ -1,5 +1,14 @@
 const MEMORY_CACHE = new Map();
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (shared globally across the instance)
+const USER_PREFS_KEY = "prefs:v1";
+
+const CATEGORY_PATTERNS = {
+  animals: /\b(dog|cat|horse|animal|pet|bird|spider|snake|shark|wolf|bear|insect|bug)\b/i,
+  violence: /\b(blood|gore|torture|gun|shoot|stab|decapitat|behead|murder|kill|violenc|brutal|eye|teeth|broken bone|amputat)\b/i,
+  medical_phobias: /\b(vomit|needle|hospital|cancer|seizure|claustrophob|drown|suffocat|chok|pregnan|miscarriage|childbirth|dentist|surgery|clown|height)\b/i,
+  flashing_sensory: /\b(flash|strobe|epilep|shaky cam|jumpscare|jump scare|loud|scream)\b/i,
+  mental_health: /\b(suicid|self[- ]harm|depress|anxiet|panic|abuse|assault|rape|kidnap|addict|drug|alcohol|eating disorder|bullying|gaslight)\b/i,
+};
 
 function isItalian(locale) {
   return String(locale || "en")
@@ -220,13 +229,10 @@ function buildTvBrief(tmdb, region, it) {
   };
 }
 
-async function fetchDdtdWarnings(httpFetch, apiKey, imdbId, title, minYesVotes, maxWarnings, it) {
+async function fetchRawDdtdTopics(httpFetch, apiKey, imdbId, title) {
   const cleanKey = String(apiKey || "").trim();
   if (!cleanKey) {
-    return {
-      enabled: false,
-      items: [],
-    };
+    return null;
   }
 
   const headers = {
@@ -240,71 +246,63 @@ async function fetchDdtdWarnings(httpFetch, apiKey, imdbId, title, minYesVotes, 
       : title
         ? `q=${encodeURIComponent(title)}`
         : null;
-    if (!queryParam) {
-      return { enabled: true, items: [] };
-    }
+    if (!queryParam) return [];
 
     const searchRes = await httpFetch(`https://www.doesthedogdie.com/dddsearch?${queryParam}`, {
       method: "GET",
       headers,
     });
-    if (!searchRes.ok) {
-      return { enabled: true, items: [] };
-    }
+    if (!searchRes.ok) return [];
     const searchJson = await searchRes.json();
     const firstMatch = Array.isArray(searchJson?.items) ? searchJson.items[0] : null;
     const ddtdId = firstMatch?.id;
-    if (!ddtdId) {
-      return { enabled: true, items: [] };
-    }
+    if (!ddtdId) return [];
 
     const detailRes = await httpFetch(
       `https://www.doesthedogdie.com/media/${encodeURIComponent(String(ddtdId))}`,
       { method: "GET", headers },
     );
-    if (!detailRes.ok) {
-      return { enabled: true, items: [] };
-    }
+    if (!detailRes.ok) return [];
     const detailJson = await detailRes.json();
     const topicStats = Array.isArray(detailJson?.topicItemStats)
       ? detailJson.topicItemStats
       : [];
 
-    const filtered = topicStats
-      .map((entry) => {
-        const yesSum = Number(entry?.yesSum ?? 0);
-        const noSum = Number(entry?.noSum ?? 0);
-        const topicName = String(
-          entry?.topic?.doesName || entry?.topic?.name || entry?.topic?.smmwDescription || "",
-        ).trim();
-        return {
-          yesSum,
-          noSum,
-          score: yesSum - noSum,
-          topicName,
-        };
-      })
-      .filter((entry) => entry.topicName.length > 0 && entry.yesSum >= minYesVotes && entry.yesSum > entry.noSum)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, maxWarnings)
+    // Store compact normalized topic stats in global cache so every user filters locally
+    return topicStats
       .map((entry) => ({
-        title: entry.topicName,
-        subtitle: it
-          ? `Segnalato dalla community (${entry.yesSum} sì / ${entry.noSum} no)`
-          : `Community reported (${entry.yesSum} yes / ${entry.noSum} no)`,
-        badge: `${entry.yesSum} ${it ? "sì" : "yes"}`,
-      }));
-
-    return {
-      enabled: true,
-      items: filtered,
-    };
+        yesSum: Number(entry?.yesSum ?? 0),
+        noSum: Number(entry?.noSum ?? 0),
+        topicName: String(
+          entry?.topic?.doesName || entry?.topic?.name || entry?.topic?.smmwDescription || "",
+        ).trim(),
+      }))
+      .filter((entry) => entry.topicName.length > 0 && entry.yesSum > 0);
   } catch {
-    return { enabled: true, items: [] };
+    return [];
   }
 }
 
-async function readCache(ctx, key) {
+function filterWarningsForUser(rawTopics, { category, minYesVotes, maxWarnings, it }) {
+  const pattern = category && category !== "all" ? CATEGORY_PATTERNS[category] : null;
+  return rawTopics
+    .filter((entry) => {
+      if (entry.yesSum < minYesVotes || entry.yesSum <= entry.noSum) return false;
+      if (pattern && !pattern.test(entry.topicName)) return false;
+      return true;
+    })
+    .sort((a, b) => b.yesSum - b.noSum - (a.yesSum - a.noSum))
+    .slice(0, maxWarnings)
+    .map((entry) => ({
+      title: entry.topicName,
+      subtitle: it
+        ? `Segnalato dalla community (${entry.yesSum} sì / ${entry.noSum} no)`
+        : `Community reported (${entry.yesSum} yes / ${entry.noSum} no)`,
+      badge: `${entry.yesSum} ${it ? "sì" : "yes"}`,
+    }));
+}
+
+async function readGlobalCache(ctx, key) {
   const now = Date.now();
   const mem = MEMORY_CACHE.get(key);
   if (mem && mem.expiresAt > now) {
@@ -312,7 +310,7 @@ async function readCache(ctx, key) {
   }
   if (ctx.storage?.get) {
     try {
-      const stored = await ctx.storage.get(key);
+      const stored = await ctx.storage.get(key, "global");
       if (stored && typeof stored === "object" && stored.expiresAt > now && stored.value) {
         MEMORY_CACHE.set(key, stored);
         return stored.value;
@@ -324,7 +322,7 @@ async function readCache(ctx, key) {
   return null;
 }
 
-async function writeCache(ctx, key, value) {
+async function writeGlobalCache(ctx, key, value) {
   const record = { value, expiresAt: Date.now() + CACHE_TTL_MS };
   if (MEMORY_CACHE.size > 500) {
     MEMORY_CACHE.clear();
@@ -332,17 +330,29 @@ async function writeCache(ctx, key, value) {
   MEMORY_CACHE.set(key, record);
   if (ctx.storage?.set) {
     try {
-      await ctx.storage.set(key, record);
+      await ctx.storage.set(key, record, "global");
     } catch {
       // Ignore storage write failure
     }
   }
 }
 
+async function readUserPrefs(ctx) {
+  if (!ctx.storage?.get) return {};
+  try {
+    const stored = await ctx.storage.get(USER_PREFS_KEY, "user");
+    return stored && typeof stored === "object" ? stored : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Oryven Plugin API route handler: GET /api/v1/p/oryven-plugin-before-you-watch/insights
- * - Uses Oryven's mediated ctx.tmdb.get() (server-side TMDB_API_KEY)
- * - Uses admin-managed ctx.config.ddtdApiKey (never exposed to clients)
+ * Hybrid model:
+ * - Admin-managed server-side API keys (TMDB via ctx.tmdb, optional DoesTheDogDie via ctx.config.ddtdApiKey)
+ * - Global shared 7-day KV cache for upstream API responses (zero duplicate calls across users)
+ * - Per-user KV preferences (region, showWarnings, warning category filter, maxWarnings)
  */
 export async function handler(req, ctx) {
   const rawType = String(req.query?.mediaType ?? "").trim().toLowerCase();
@@ -352,11 +362,6 @@ export async function handler(req, ctx) {
   const title = String(req.query?.title ?? "").trim();
   const locale = String(req.query?.locale ?? "en").toLowerCase();
   const it = isItalian(locale);
-
-  const rawRegion = String(req.query?.region ?? ctx.config?.defaultRegion ?? "")
-    .trim()
-    .toUpperCase();
-  const region = /^[A-Z]{2}$/.test(rawRegion) ? rawRegion : it ? "IT" : "US";
 
   if (!mediaType || !/^\d+$/.test(tmdbId)) {
     return {
@@ -396,52 +401,71 @@ export async function handler(req, ctx) {
     };
   }
 
+  const userPrefs = await readUserPrefs(ctx);
+  const userRegion =
+    typeof userPrefs.region === "string" && /^[A-Z]{2}$/.test(userPrefs.region)
+      ? userPrefs.region
+      : "";
+  const rawRegion = String(req.query?.region ?? userRegion ?? ctx.config?.defaultRegion ?? "")
+    .trim()
+    .toUpperCase();
+  const region = /^[A-Z]{2}$/.test(rawRegion)
+    ? rawRegion
+    : /^[A-Z]{2}$/.test(String(ctx.config?.defaultRegion ?? "").trim().toUpperCase())
+      ? String(ctx.config?.defaultRegion ?? "").trim().toUpperCase()
+      : it
+        ? "IT"
+        : "US";
+
   const ddtdApiKey = String(ctx.config?.ddtdApiKey ?? "").trim();
+  const ddtdEnabled = ddtdApiKey.length > 0;
+  const showWarnings = typeof userPrefs.showWarnings === "boolean" ? userPrefs.showWarnings : true;
+  const category = typeof userPrefs.category === "string" ? userPrefs.category : "all";
   const minYesVotes = Math.max(1, Number(ctx.config?.ddtdMinYesVotes ?? 3) || 3);
-  const maxWarnings = Math.min(12, Math.max(1, Number(ctx.config?.ddtdMaxWarnings ?? 6) || 6));
+  const defaultMaxWarnings = Math.min(12, Math.max(1, Number(ctx.config?.ddtdMaxWarnings ?? 6) || 6));
+  const maxWarnings =
+    Number.isFinite(Number(userPrefs.maxWarnings)) && Number(userPrefs.maxWarnings) >= 1
+      ? Math.min(12, Math.round(Number(userPrefs.maxWarnings)))
+      : defaultMaxWarnings;
 
-  const cacheKey = `byw:v1:${mediaType}:${tmdbId}:${region}:${it ? "it" : "en"}:${ddtdApiKey ? "ddtd" : "nodddd"}:${minYesVotes}:${maxWarnings}`;
-  const cached = await readCache(ctx, cacheKey);
-  if (cached) {
-    return {
-      status: 200,
-      headers: { "Cache-Control": "private, max-age=1800" },
-      body: cached,
-    };
-  }
-
-  const appendParams =
-    mediaType === "movie"
-      ? "keywords,release_dates,external_ids"
-      : "keywords,content_ratings,external_ids";
-
-  let tmdbData;
-  try {
-    tmdbData = await ctx.tmdb.get(`/${mediaType}/${tmdbId}`, {
-      append_to_response: appendParams,
-    });
-  } catch {
-    return {
-      status: 200,
-      body: {
-        cardTitle: it ? "Prima di iniziare" : "Before You Watch",
-        cardSubtitle: it
-          ? "Impossibile recuperare i dettagli da TMDB in questo momento."
-          : "Could not load details from TMDB right now.",
-        headlineTitle: it ? "Dati temporaneamente non disponibili" : "Temporarily unavailable",
-        headlineMessage: it ? "Riprova più tardi." : "Please try again later.",
-        fact1Label: "—",
-        fact1Value: "—",
-        fact2Label: "—",
-        fact2Value: "—",
-        fact3Label: "—",
-        fact3Value: "—",
-        fact4Label: "—",
-        fact4Value: "—",
-        warnings: [],
-        warningsEmptyText: "",
-      },
-    };
+  // 1. Global shared cache for raw TMDB data
+  const tmdbCacheKey = `byw:tmdb:v1:${mediaType}:${tmdbId}`;
+  let tmdbData = await readGlobalCache(ctx, tmdbCacheKey);
+  if (!tmdbData) {
+    const appendParams =
+      mediaType === "movie"
+        ? "keywords,release_dates,external_ids"
+        : "keywords,content_ratings,external_ids";
+    try {
+      tmdbData = await ctx.tmdb.get(`/${mediaType}/${tmdbId}`, {
+        append_to_response: appendParams,
+      });
+      if (tmdbData && typeof tmdbData === "object") {
+        await writeGlobalCache(ctx, tmdbCacheKey, tmdbData);
+      }
+    } catch {
+      return {
+        status: 200,
+        body: {
+          cardTitle: it ? "Prima di iniziare" : "Before You Watch",
+          cardSubtitle: it
+            ? "Impossibile recuperare i dettagli da TMDB in questo momento."
+            : "Could not load details from TMDB right now.",
+          headlineTitle: it ? "Dati temporaneamente non disponibili" : "Temporarily unavailable",
+          headlineMessage: it ? "Riprova più tardi." : "Please try again later.",
+          fact1Label: "—",
+          fact1Value: "—",
+          fact2Label: "—",
+          fact2Value: "—",
+          fact3Label: "—",
+          fact3Value: "—",
+          fact4Label: "—",
+          fact4Value: "—",
+          warnings: [],
+          warningsEmptyText: "",
+        },
+      };
+    }
   }
 
   const brief =
@@ -449,51 +473,75 @@ export async function handler(req, ctx) {
       ? buildMovieBrief(tmdbData ?? {}, region, it)
       : buildTvBrief(tmdbData ?? {}, region, it);
 
-  const httpFetch = ctx.http?.fetch ?? globalThis.fetch.bind(globalThis);
-  const ddtd = await fetchDdtdWarnings(
-    httpFetch,
-    ddtdApiKey,
-    brief.imdbId,
-    title || tmdbData?.title || tmdbData?.name || "",
-    minYesVotes,
-    maxWarnings,
-    it,
-  );
+  // 2. Global shared cache for raw DoesTheDogDie topics (only fetched when admin configured ddtdApiKey)
+  let warnings = [];
+  let warningsEmptyText = "";
 
-  const payload = {
-    cardTitle: brief.cardTitle,
-    cardSubtitle: brief.cardSubtitle,
-    headlineTitle: brief.headlineTitle,
-    headlineMessage: brief.headlineMessage,
-    fact1Label: brief.fact1Label,
-    fact1Value: brief.fact1Value,
-    fact2Label: brief.fact2Label,
-    fact2Value: brief.fact2Value,
-    fact3Label: brief.fact3Label,
-    fact3Value: brief.fact3Value,
-    fact4Label: brief.fact4Label,
-    fact4Value: brief.fact4Value,
-    warnings: ddtd.items,
-    warningsEmptyText:
-      ddtd.items.length > 0
+  if (!showWarnings) {
+    warnings = [];
+    warningsEmptyText = it
+      ? "Avvisi contenuto nascosti dalle tue preferenze personali."
+      : "Content warnings hidden by your personal preferences.";
+  } else if (!ddtdEnabled) {
+    warnings = [];
+    warningsEmptyText = it
+      ? "Avvisi contenuto opzionali non attivi (l'admin può configurare una chiave DoesTheDogDie nelle impostazioni plugin)."
+      : "Optional content warnings not enabled (an instance admin can configure a DoesTheDogDie API key in plugin settings).";
+  } else {
+    const ddtdCacheKey = `byw:ddtd:v1:${mediaType}:${tmdbId}`;
+    let rawTopics = await readGlobalCache(ctx, ddtdCacheKey);
+    if (!Array.isArray(rawTopics)) {
+      const httpFetch = ctx.http?.fetch ?? globalThis.fetch.bind(globalThis);
+      rawTopics =
+        (await fetchRawDdtdTopics(
+          httpFetch,
+          ddtdApiKey,
+          brief.imdbId,
+          title || tmdbData?.title || tmdbData?.name || "",
+        )) ?? [];
+      await writeGlobalCache(ctx, ddtdCacheKey, rawTopics);
+    }
+
+    warnings = filterWarningsForUser(rawTopics, {
+      category,
+      minYesVotes,
+      maxWarnings,
+      it,
+    });
+
+    warningsEmptyText =
+      warnings.length > 0
         ? ""
-        : ddtd.enabled
+        : category !== "all"
           ? it
-            ? "Nessun avviso contenuto rilevante segnalato su DoesTheDogDie."
-            : "No major content warnings reported on DoesTheDogDie."
+            ? "Nessun avviso rilevante nella categoria selezionata nelle tue preferenze."
+            : "No major warnings found for your selected preference category."
           : it
-            ? "Avvisi contenuto opzionali non attivi (l'admin può configurare una chiave DoesTheDogDie nelle impostazioni plugin)."
-            : "Optional content warnings not enabled (an instance admin can configure a DoesTheDogDie API key in plugin settings).",
-  };
-
-  await writeCache(ctx, cacheKey, payload);
+            ? "Nessun avviso contenuto rilevante segnalato su DoesTheDogDie."
+            : "No major content warnings reported on DoesTheDogDie.";
+  }
 
   return {
     status: 200,
     headers: {
-      "Cache-Control": "private, max-age=1800",
+      "Cache-Control": "private, max-age=300",
     },
-    body: payload,
+    body: {
+      cardTitle: brief.cardTitle,
+      cardSubtitle: brief.cardSubtitle,
+      headlineTitle: brief.headlineTitle,
+      headlineMessage: brief.headlineMessage,
+      fact1Label: brief.fact1Label,
+      fact1Value: brief.fact1Value,
+      fact2Label: brief.fact2Label,
+      fact2Value: brief.fact2Value,
+      fact3Label: brief.fact3Label,
+      fact3Value: brief.fact3Value,
+      fact4Label: brief.fact4Label,
+      fact4Value: brief.fact4Value,
+      warnings,
+      warningsEmptyText,
+    },
   };
 }
 
